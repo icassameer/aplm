@@ -259,7 +259,8 @@ export default function LeadsPage() {
   const totalPages = Math.ceil(total / limit);
   const canCreate = user?.role === "TEAM_LEADER" || user?.role === "AGENCY_ADMIN";
   const canAssign = user?.role === "TEAM_LEADER";
-  const canDelete = user?.role === "TEAM_LEADER";
+  // Converted leads can be deleted only by the Agency Admin, all others only by Team Leaders
+  const canDelete = (lead: any) => user?.role === (lead.status === "CONVERTED" ? "AGENCY_ADMIN" : "TEAM_LEADER");
   const canUpdate = (lead: any) => {
     if (user?.role === "TELE_CALLER" && lead.assignedTo === user?.id) return true;
     if (user?.role === "TEAM_LEADER" || user?.role === "AGENCY_ADMIN") return true;
@@ -638,10 +639,10 @@ export default function LeadsPage() {
                             Update
                           </Button>
                         )}
-                        {canDelete && (
+                        {canDelete(lead) && (
                           <Button
                             variant="destructive" size="sm"
-                            onClick={() => { if (confirm("Delete this lead?")) deleteMutation.mutate(lead.id); }}
+                            onClick={() => { if (confirm(lead.status === "CONVERTED" ? "This lead is converted. Delete it permanently?" : "Delete this lead?")) deleteMutation.mutate(lead.id); }}
                             data-testid={`button-delete-${lead.id}`}
                           >
                             <XCircle className="w-3 h-3" />

@@ -76,7 +76,6 @@ const AI_PROCEEDING_LIMITS: Record<string, number> = {
   ENTERPRISE: 40,  // 40 transcriptions per month
 };
 
-// RC Lookup monthly limits per plan
 // RC Lookup yearly limits per plan
 const RC_LOOKUP_LIMITS: Record<string, number> = {
   BASIC: 0,          // No RC access
@@ -733,12 +732,20 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/leads/:id", authMiddleware, roleMiddleware("TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+  app.delete("/api/leads/:id", authMiddleware, roleMiddleware("TEAM_LEADER", "AGENCY_ADMIN"), async (req: AuthRequest, res: Response) => {
     try {
       const lead = await storage.getLead(req.params.id as string);
       if (!lead) return res.status(404).json({ success: false, message: "Lead not found" });
       if (lead.agencyCode !== req.user!.agencyCode) {
         return res.status(403).json({ success: false, message: "Access denied" });
+      }
+      // Converted leads: only the Agency Admin. All other leads: only Team Leaders, as before
+      const allowedRole = lead.status === "CONVERTED" ? "AGENCY_ADMIN" : "TEAM_LEADER";
+      if (req.user!.role !== allowedRole) {
+        return res.status(403).json({
+          success: false,
+          message: lead.status === "CONVERTED" ? "This lead is converted. Only the Agency Admin can delete it." : "Only Team Leaders can delete this lead.",
+        });
       }
       await storage.deleteLead(req.params.id as string);
       res.json({ success: true, message: "Lead deleted" });

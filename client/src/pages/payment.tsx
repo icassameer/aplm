@@ -14,8 +14,8 @@ declare global {
 
 const PLAN_FEATURES: Record<string, string[]> = {
   BASIC: ["500 Leads", "5 Users", "WhatsApp Integration", "Automated Emails", "Basic Reports"],
-  PRO: ["2,000 Leads", "10 Users", "15 AI Proceedings/month", "50 RC Lookups/month", "Advanced Reports", "Email + Chat Support"],
-  ENTERPRISE: ["10,000 Leads", "25 Users", "40 AI Proceedings/month", "200 RC Lookups/month", "Full Analytics", "Dedicated Manager"],
+  PRO: ["2,000 Leads", "10 Users", "15 AI Proceedings/month", "600 RC Lookups/year", "Advanced Reports", "Email + Chat Support"],
+  ENTERPRISE: ["10,000 Leads", "25 Users", "40 AI Proceedings/month", "1,200 RC Lookups/year", "Full Analytics", "Dedicated Manager"],
 };
 
 export default function PaymentPage() {
