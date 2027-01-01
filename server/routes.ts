@@ -2195,7 +2195,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
           leadScope,
         ),
         agency && agency.plan !== "BASIC" ? storage.getLatestRcRecords(agencyCode) : Promise.resolve([]),
-        agency && agency.plan !== "BASIC" ? storage.getRcLeads(agencyCode, leadScope) : Promise.resolve([]),
+        agency && agency.plan !== "BASIC" ? storage.getRcLeads(agencyCode, isTelecaller ? leadScope : {}) : Promise.resolve([]),
       ]);
 
       // RC records often have no mobile number, so fall back to the lead made from that vehicle
@@ -2216,8 +2216,8 @@ Return ONLY valid JSON, no markdown, no explanation.`
         });
       }
       for (const rc of rcList) {
-        // Team Leaders and Tele Callers see only vehicles of their own leads; the Admin sees all
-        if (!isAdmin && !leadPhones.has(rc.rcNumber.toUpperCase())) continue;
+        // Admin and Team Leaders (who assign leads) see all vehicles; Tele Callers only those of their own leads
+        if (isTelecaller && !leadPhones.has(rc.rcNumber.toUpperCase())) continue;
         const data = rc.rcData as any;
         const expiry = parseRcDate(data?.insurance_details?.insurance_valid_upto);
         if (!expiry || expiry < from || expiry > to) continue;
