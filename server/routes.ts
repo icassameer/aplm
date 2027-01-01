@@ -2216,8 +2216,8 @@ Return ONLY valid JSON, no markdown, no explanation.`
         });
       }
       for (const rc of rcList) {
-        // Tele Callers have no RC Lookup access, so they see only vehicles of their own leads
-        if (isTelecaller && !leadPhones.has(rc.rcNumber.toUpperCase())) continue;
+        // Team Leaders and Tele Callers see only vehicles of their own leads; the Admin sees all
+        if (!isAdmin && !leadPhones.has(rc.rcNumber.toUpperCase())) continue;
         const data = rc.rcData as any;
         const expiry = parseRcDate(data?.insurance_details?.insurance_valid_upto);
         if (!expiry || expiry < from || expiry > to) continue;
