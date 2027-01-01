@@ -105,9 +105,9 @@ export interface IStorage {
   createCalendarEvent(event: InsertCalendarEvent): Promise<CalendarEvent>;
   updateCalendarEvent(id: string, data: Partial<InsertCalendarEvent>): Promise<CalendarEvent | undefined>;
   deleteCalendarEvent(id: string): Promise<void>;
-  getFollowUpsBetween(agencyCode: string, from: Date, to: Date, teamLeaderId?: string): Promise<Lead[]>;
+  getFollowUpsBetween(agencyCode: string, from: Date, to: Date, scope?: { teamLeaderId?: string; assignedTo?: string }): Promise<Lead[]>;
   getLatestRcRecords(agencyCode: string): Promise<RcRecord[]>;
-  getRcLeads(agencyCode: string, teamLeaderId?: string): Promise<{ phone: string; remarks: string | null }[]>;
+  getRcLeads(agencyCode: string, scope?: { teamLeaderId?: string; assignedTo?: string }): Promise<{ phone: string; remarks: string | null }[]>;
   // v9.4 — Attendance
   punchIn(data: InsertAttendance): Promise<Attendance>;
   getTodayAttendance(userId: string, date: string): Promise<Attendance | undefined>;
@@ -852,19 +852,21 @@ export class DatabaseStorage implements IStorage {
     await db.delete(calendarEvents).where(eq(calendarEvents.id, id));
   }
 
-  async getFollowUpsBetween(agencyCode: string, from: Date, to: Date, teamLeaderId?: string): Promise<Lead[]> {
+  async getFollowUpsBetween(agencyCode: string, from: Date, to: Date, scope: { teamLeaderId?: string; assignedTo?: string } = {}): Promise<Lead[]> {
     const conditions = [
       eq(leads.agencyCode, agencyCode), eq(leads.status, "FOLLOW_UP"),
       gte(leads.followUpDate, from), lt(leads.followUpDate, to),
     ];
-    if (teamLeaderId) conditions.push(eq(leads.teamLeaderId, teamLeaderId));
+    if (scope.teamLeaderId) conditions.push(eq(leads.teamLeaderId, scope.teamLeaderId));
+    if (scope.assignedTo) conditions.push(eq(leads.assignedTo, scope.assignedTo));
     return db.select().from(leads).where(and(...conditions)).orderBy(asc(leads.followUpDate));
   }
 
   // Leads that carry "RC: <number>" in remarks (written by "Add as Lead" on RC Lookup), newest first
-  async getRcLeads(agencyCode: string, teamLeaderId?: string): Promise<{ phone: string; remarks: string | null }[]> {
+  async getRcLeads(agencyCode: string, scope: { teamLeaderId?: string; assignedTo?: string } = {}): Promise<{ phone: string; remarks: string | null }[]> {
     const conditions = [eq(leads.agencyCode, agencyCode), ilike(leads.remarks, "%RC:%")];
-    if (teamLeaderId) conditions.push(eq(leads.teamLeaderId, teamLeaderId));
+    if (scope.teamLeaderId) conditions.push(eq(leads.teamLeaderId, scope.teamLeaderId));
+    if (scope.assignedTo) conditions.push(eq(leads.assignedTo, scope.assignedTo));
     return db.select({ phone: leads.phone, remarks: leads.remarks }).from(leads)
       .where(and(...conditions)).orderBy(desc(leads.createdAt));
   }

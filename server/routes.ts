@@ -2170,7 +2170,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
 
   // ── Calendar Routes ─────────────────────────────────────────────────────
   // GET /api/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD — events, follow-ups, RC insurance expiries, holidays
-  app.get("/api/calendar", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+  app.get("/api/calendar", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
       const agencyCode = req.user!.agencyCode;
       if (!agencyCode) return res.status(400).json({ success: false, message: "No agency" });
@@ -2182,6 +2182,9 @@ Return ONLY valid JSON, no markdown, no explanation.`
       }
 
       const isAdmin = req.user!.role === "AGENCY_ADMIN";
+      const isTelecaller = req.user!.role === "TELE_CALLER";
+      // Admin sees all leads, a Team Leader their team's, a Tele Caller only those assigned to them
+      const leadScope = isAdmin ? {} : isTelecaller ? { assignedTo: req.user!.id } : { teamLeaderId: req.user!.id };
       const agency = await storage.getAgencyByCode(agencyCode);
       const [events, followUps, rcList, rcLeads] = await Promise.all([
         storage.getCalendarEvents(agencyCode, from, to),
@@ -2189,10 +2192,10 @@ Return ONLY valid JSON, no markdown, no explanation.`
           agencyCode,
           new Date(`${from}T00:00:00+05:30`),
           new Date(Date.parse(`${to}T00:00:00+05:30`) + 86400000),
-          isAdmin ? undefined : req.user!.id,
+          leadScope,
         ),
         agency && agency.plan !== "BASIC" ? storage.getLatestRcRecords(agencyCode) : Promise.resolve([]),
-        agency && agency.plan !== "BASIC" ? storage.getRcLeads(agencyCode, isAdmin ? undefined : req.user!.id) : Promise.resolve([]),
+        agency && agency.plan !== "BASIC" ? storage.getRcLeads(agencyCode, leadScope) : Promise.resolve([]),
       ]);
 
       // RC records often have no mobile number, so fall back to the lead made from that vehicle
@@ -2213,6 +2216,8 @@ Return ONLY valid JSON, no markdown, no explanation.`
         });
       }
       for (const rc of rcList) {
+        // Tele Callers have no RC Lookup access, so they see only vehicles of their own leads
+        if (isTelecaller && !leadPhones.has(rc.rcNumber.toUpperCase())) continue;
         const data = rc.rcData as any;
         const expiry = parseRcDate(data?.insurance_details?.insurance_valid_upto);
         if (!expiry || expiry < from || expiry > to) continue;
@@ -2251,7 +2256,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
     notes: d.notes ? sanitizeString(d.notes) : null,
   });
 
-  app.post("/api/calendar/events", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+  app.post("/api/calendar/events", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
       if (!req.user!.agencyCode) return res.status(400).json({ success: false, message: "No agency" });
       const parsed = validate(calendarEventSchema, req.body);
@@ -2266,7 +2271,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
     }
   });
 
-  // Agency Admin can change any event of the agency; a Team Leader only their own
+  // Agency Admin can change any event of the agency; a Team Leader or Tele Caller only their own
   const findEditableEvent = async (req: AuthRequest, res: Response) => {
     const event = await storage.getCalendarEvent(req.params.id as string);
     if (!event || event.agencyCode !== req.user!.agencyCode) {
@@ -2280,7 +2285,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
     return event;
   };
 
-  app.patch("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+  app.patch("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
       const event = await findEditableEvent(req, res);
       if (!event) return;
@@ -2293,7 +2298,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
     }
   });
 
-  app.delete("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+  app.delete("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
       const event = await findEditableEvent(req, res);
       if (!event) return;

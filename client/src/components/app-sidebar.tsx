@@ -170,6 +170,7 @@ function getNavItems(role: string) {
   if (role === "TELE_CALLER") {
     items.push({ title: "Leads", url: "/leads", icon: Phone });
     items.push({ title: "My Performance", url: "/performance", icon: BarChart3 });
+    items.push({ title: "Calendar", url: "/calendar", icon: CalendarDays });
     items.push({ title: "AI Tools", url: "/ai-tools", icon: Brain });
     items.push({ title: "Attendance", url: "/attendance", icon: ClipboardCheck });
     items.push({ title: "Commission", url: "/commission", icon: IndianRupee });

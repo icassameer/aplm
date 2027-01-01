@@ -3,6 +3,7 @@ import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, MapPin, Phone, Plus, Trash2 } from "lucide-react";
 import { useApi } from "@/hooks/use-api";
+import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -60,7 +61,9 @@ const emptyForm = (date: string) => ({ id: "", title: "", eventDate: date, event
 
 export default function CalendarPage() {
   const [location] = useLocation();
+  const { user } = useAuth();
   const showRc = location === "/rc-lookup";
+  if (user?.role === "TELE_CALLER") return <CalendarView />; // no RC Lookup access
   const tab = (href: string, label: string, active: boolean) => (
     <Link
       href={href}
@@ -84,6 +87,7 @@ export default function CalendarPage() {
 }
 
 function CalendarView() {
+  const { user } = useAuth();
   const { apiFetch } = useApi();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -296,7 +300,7 @@ function CalendarView() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{form?.id ? "Edit event" : "Add event"}</DialogTitle>
-            <DialogDescription>The Agency Admin and all Team Leaders can see this event.</DialogDescription>
+            <DialogDescription>Everyone in your agency can see this event.</DialogDescription>
           </DialogHeader>
           {form && (
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(form); }}>
@@ -362,7 +366,7 @@ function CalendarView() {
                 {detail.notes && <p className="whitespace-pre-wrap">{detail.notes}</p>}
               </div>
               {detail.kind === "FOLLOW_UP" && <Button asChild><Link href="/leads">Open Leads</Link></Button>}
-              {detail.kind === "INSURANCE" && <Button asChild><Link href="/rc-lookup">Open RC Lookup</Link></Button>}
+              {detail.kind === "INSURANCE" && user?.role !== "TELE_CALLER" && <Button asChild><Link href="/rc-lookup">Open RC Lookup</Link></Button>}
             </>
           )}
         </DialogContent>
