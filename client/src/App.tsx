@@ -212,7 +212,7 @@ function AuthenticatedLayout() {
                 <ProtectedRoute component={user.role === "MASTER_ADMIN" ? RCLookupPage : CalendarPage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER", "MASTER_ADMIN"]} />
               </Route>
               <Route path="/calendar">
-                <ProtectedRoute component={CalendarPage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"]} />
+                <ProtectedRoute component={CalendarPage} allowedRoles={["MASTER_ADMIN", "AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"]} />
               </Route>
               <Route path="/attendance">
                 <ProtectedRoute component={AttendancePage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"]} />

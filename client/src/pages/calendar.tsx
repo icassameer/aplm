@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import RCLookupPage from "@/pages/rc-lookup";
 
-type Kind = "EVENT" | "FOLLOW_UP" | "INSURANCE" | "HOLIDAY";
+type Kind = "EVENT" | "SUBSCRIPTION" | "FOLLOW_UP" | "INSURANCE" | "HOLIDAY";
 
 interface CalendarItem {
   id: string;
@@ -30,10 +30,12 @@ interface CalendarItem {
   vehicle?: string | null;
   owner?: string | null;
   insurer?: string | null;
+  agencyName?: string;
 }
 
 const KINDS: Record<Kind, { label: string; color: string }> = {
   EVENT: { label: "Events", color: "bg-[#5D66B3]" },
+  SUBSCRIPTION: { label: "Subscriptions ending", color: "bg-[#8A3A7C]" },
   FOLLOW_UP: { label: "Lead follow-ups", color: "bg-[#2F7D4B]" },
   INSURANCE: { label: "Insurance expiry", color: "bg-[#B4472E]" },
   HOLIDAY: { label: "Holidays", color: "bg-[#1F7A6D]" },
@@ -63,7 +65,8 @@ export default function CalendarPage() {
   const [location] = useLocation();
   const { user } = useAuth();
   const showRc = location === "/rc-lookup";
-  if (user?.role === "TELE_CALLER") return <CalendarView />; // no RC Lookup access
+  // Tele Callers have no RC Lookup; Master Admin has it as a separate menu item
+  if (user?.role === "TELE_CALLER" || user?.role === "MASTER_ADMIN") return <CalendarView />;
   const tab = (href: string, label: string, active: boolean) => (
     <Link
       href={href}
@@ -88,6 +91,8 @@ export default function CalendarPage() {
 
 function CalendarView() {
   const { user } = useAuth();
+  const isMaster = user?.role === "MASTER_ADMIN";
+  const kinds = (Object.keys(KINDS) as Kind[]).filter((k) => k !== (isMaster ? "FOLLOW_UP" : "SUBSCRIPTION"));
   const { apiFetch } = useApi();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -268,7 +273,8 @@ function CalendarView() {
                   <div className="flex-1 min-w-0 space-y-1.5">
                     {listed.filter((i) => i.date === day).map((item) => {
                       const line = [item.time && formatTime(item.time), item.location].filter(Boolean).join(" at ")
-                        || [item.service || item.vehicle, item.owner || item.phone].filter(Boolean).join(", ");
+                        || [item.service || item.vehicle, item.owner || item.phone].filter(Boolean).join(", ")
+                        || item.agencyName;
                       return (
                         <button
                           key={item.id}
@@ -290,7 +296,7 @@ function CalendarView() {
       </div>
 
       <ul className="flex flex-wrap gap-x-5 gap-y-1 px-2 text-sm text-foreground/70">
-        {(Object.keys(KINDS) as Kind[]).map((k) => (
+        {kinds.map((k) => (
           <li key={k} className="flex items-center gap-2"><span className={`w-3 h-3 rounded-sm ${KINDS[k].color}`} />{KINDS[k].label}</li>
         ))}
       </ul>
@@ -300,7 +306,7 @@ function CalendarView() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{form?.id ? "Edit event" : "Add event"}</DialogTitle>
-            <DialogDescription>Everyone in your agency can see this event.</DialogDescription>
+            <DialogDescription>{isMaster ? "Only you can see this event. Agencies cannot." : "Everyone in your agency can see this event."}</DialogDescription>
           </DialogHeader>
           {form && (
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(form); }}>
@@ -356,15 +362,17 @@ function CalendarView() {
               </DialogHeader>
               <div className="space-y-2 text-sm break-words">
                 {detail.location && <p className="flex gap-2"><MapPin className="w-4 h-4 mt-0.5 shrink-0" />{detail.location}</p>}
+                {detail.agencyName && <p>Agency: {detail.agencyName}</p>}
                 {detail.owner && <p>Owner: {detail.owner}</p>}
                 {detail.phone ? (
                   <p>Contact: <a href={`tel:${detail.phone}`} className="inline-flex items-center gap-1 font-medium underline underline-offset-4"><Phone className="w-4 h-4" />{detail.phone}</a>{detail.phoneFromLead && " (from Leads)"}</p>
-                ) : detail.kind === "INSURANCE" && <p>Contact: Not available</p>}
+                ) : detail.kind === "INSURANCE" && !isMaster && <p>Contact: Not available</p>}
                 {detail.vehicle && <p>Vehicle: {detail.vehicle}</p>}
                 {detail.insurer && <p>Insurer: {detail.insurer}</p>}
                 {detail.service && <p>Service: {detail.service}</p>}
                 {detail.notes && <p className="whitespace-pre-wrap">{detail.notes}</p>}
               </div>
+              {detail.kind === "SUBSCRIPTION" && <Button asChild><Link href="/agencies">Open Agencies</Link></Button>}
               {detail.kind === "FOLLOW_UP" && <Button asChild><Link href="/leads">Open Leads</Link></Button>}
               {detail.kind === "INSURANCE" && user?.role !== "TELE_CALLER" && <Button asChild><Link href="/rc-lookup">Open RC Lookup</Link></Button>}
             </>

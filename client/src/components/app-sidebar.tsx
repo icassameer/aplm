@@ -134,6 +134,7 @@ function getNavItems(role: string) {
     items.push({ title: "Pending Approvals", url: "/approvals", icon: UserCheck });
     items.push({ title: "AI Proceeding", url: "/meetings", icon: Brain });
     items.push({ title: "Upgrade Requests", url: "/upgrade-requests", icon: ArrowUpCircle });
+    items.push({ title: "Calendar", url: "/calendar", icon: CalendarDays });
     items.push({ title: "RC Lookup", url: "/rc-lookup", icon: Car });
     items.push({ title: "Payment History", url: "/payment-history", icon: Receipt });
     items.push({ title: "AI Tools", url: "/ai-tools", icon: Brain });

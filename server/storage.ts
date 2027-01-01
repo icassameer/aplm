@@ -32,6 +32,7 @@ export interface IStorage {
   updateUser(id: string, data: Partial<User>): Promise<User | undefined>;
   updateSessionToken(id: string, token: string | null): Promise<void>;
   deleteUser(id: string): Promise<void>;
+  countLeadsAssignedTo(userId: string): Promise<{ total: number; converted: number }>;
   countUsersByAgency(agencyCode: string): Promise<number>;
 
   createAgency(agency: InsertAgency): Promise<Agency>;
@@ -100,13 +101,13 @@ export interface IStorage {
 
   getNotifications(userId: string, role: string, agencyCode: string | null): Promise<any[]>;
 
-  getCalendarEvents(agencyCode: string, from: string, to: string): Promise<CalendarEvent[]>;
+  getCalendarEvents(agencyCode: string | null, from: string, to: string): Promise<CalendarEvent[]>;
   getCalendarEvent(id: string): Promise<CalendarEvent | undefined>;
   createCalendarEvent(event: InsertCalendarEvent): Promise<CalendarEvent>;
   updateCalendarEvent(id: string, data: Partial<InsertCalendarEvent>): Promise<CalendarEvent | undefined>;
   deleteCalendarEvent(id: string): Promise<void>;
   getFollowUpsBetween(agencyCode: string, from: Date, to: Date, scope?: { teamLeaderId?: string; assignedTo?: string }): Promise<Lead[]>;
-  getLatestRcRecords(agencyCode: string): Promise<RcRecord[]>;
+  getLatestRcRecords(agencyCode: string | null): Promise<RcRecord[]>;
   getRcLeads(agencyCode: string, scope?: { teamLeaderId?: string; assignedTo?: string }): Promise<{ phone: string; remarks: string | null }[]>;
   // v9.4 — Attendance
   punchIn(data: InsertAttendance): Promise<Attendance>;
@@ -194,10 +195,17 @@ export class DatabaseStorage implements IStorage {
   async deleteUser(id: string): Promise<void> {
     await db.transaction(async (tx) => {
       await tx.delete(auditLogs).where(eq(auditLogs.userId, id));
-      await tx.delete(leads).where(eq(leads.assignedTo, id));
       await tx.delete(meetings).where(eq(meetings.createdBy, id));
       await tx.delete(users).where(eq(users.id, id));
     });
+  }
+
+  async countLeadsAssignedTo(userId: string): Promise<{ total: number; converted: number }> {
+    const rows = await db.select({ status: leads.status, count: count() }).from(leads).where(eq(leads.assignedTo, userId)).groupBy(leads.status);
+    return {
+      total: rows.reduce((sum, r) => sum + r.count, 0),
+      converted: rows.find((r) => r.status === "CONVERTED")?.count ?? 0,
+    };
   }
 
   async countUsersByAgency(agencyCode: string): Promise<number> {
@@ -246,6 +254,7 @@ export class DatabaseStorage implements IStorage {
     if (!agency) return;
     await db.transaction(async (tx) => {
       await tx.delete(leads).where(eq(leads.agencyCode, agency.agencyCode));
+      await tx.delete(calendarEvents).where(eq(calendarEvents.agencyCode, agency.agencyCode));
       await tx.delete(services).where(eq(services.agencyCode, agency.agencyCode));
       await tx.delete(upgradeRequests).where(eq(upgradeRequests.agencyCode, agency.agencyCode));
       await tx.delete(meetings).where(eq(meetings.agencyCode, agency.agencyCode));
@@ -827,9 +836,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ── Calendar ────────────────────────────────────────────────────────────
-  async getCalendarEvents(agencyCode: string, from: string, to: string): Promise<CalendarEvent[]> {
+  // agencyCode null = all agencies (Master Admin only)
+  async getCalendarEvents(agencyCode: string | null, from: string, to: string): Promise<CalendarEvent[]> {
     return db.select().from(calendarEvents).where(
-      and(eq(calendarEvents.agencyCode, agencyCode), sql`${calendarEvents.eventDate} BETWEEN ${from} AND ${to}`)
+      and(agencyCode ? eq(calendarEvents.agencyCode, agencyCode) : undefined, sql`${calendarEvents.eventDate} BETWEEN ${from} AND ${to}`)
     );
   }
 
@@ -872,10 +882,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Newest saved record per vehicle, so a re-checked RC shows only its current expiry
-  async getLatestRcRecords(agencyCode: string): Promise<RcRecord[]> {
-    return db.selectDistinctOn([rcRecords.rcNumber]).from(rcRecords)
-      .where(eq(rcRecords.agencyCode, agencyCode))
-      .orderBy(rcRecords.rcNumber, desc(rcRecords.createdAt));
+  async getLatestRcRecords(agencyCode: string | null): Promise<RcRecord[]> {
+    return db.selectDistinctOn([rcRecords.agencyCode, rcRecords.rcNumber]).from(rcRecords)
+      .where(agencyCode ? eq(rcRecords.agencyCode, agencyCode) : undefined)
+      .orderBy(rcRecords.agencyCode, rcRecords.rcNumber, desc(rcRecords.createdAt));
   }
 }
 

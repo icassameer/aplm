@@ -158,6 +158,10 @@ const FIXED_HOLIDAYS: Record<string, string> = {
   "12-25": "Christmas",
 };
 
+// Master Admin has no agency; their own events are stored under this code and no agency can see them
+const PLATFORM_CODE = "PLATFORM";
+const calendarCode = (user: { role: string; agencyCode?: string | null }) => user.role === "MASTER_ADMIN" ? PLATFORM_CODE : user.agencyCode;
+
 const toIstDate = (d: Date) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
 
 // RC API dates come as YYYY-MM-DD, sometimes DD-MM-YYYY or DD/MM/YYYY
@@ -568,6 +572,14 @@ export async function registerRoutes(
       if (!targetUser) return res.status(404).json({ success: false, message: "User not found" });
       if (targetUser.role === "MASTER_ADMIN") {
         return res.status(403).json({ success: false, message: "Cannot delete Master Admin" });
+      }
+      // Never lose leads with a user: they must be reassigned first
+      const assigned = await storage.countLeadsAssignedTo(targetUser.id);
+      if (assigned.total > 0) {
+        return res.status(409).json({
+          success: false,
+          message: `${targetUser.fullName} still has ${assigned.total} assigned lead(s), including ${assigned.converted} converted. Ask the Team Leader to reassign them first, or deactivate the user instead.`,
+        });
       }
       await storage.deleteUser(req.params.id as string);
       res.json({ success: true, message: "User deleted successfully" });
@@ -2182,10 +2194,11 @@ Return ONLY valid JSON, no markdown, no explanation.`
 
   // ── Calendar Routes ─────────────────────────────────────────────────────
   // GET /api/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD — events, follow-ups, RC insurance expiries, holidays
-  app.get("/api/calendar", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
+  app.get("/api/calendar", authMiddleware, roleMiddleware("MASTER_ADMIN", "AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
-      const agencyCode = req.user!.agencyCode;
-      if (!agencyCode) return res.status(400).json({ success: false, message: "No agency" });
+      const isMaster = req.user!.role === "MASTER_ADMIN";
+      const agencyCode = isMaster ? null : req.user!.agencyCode;
+      if (!isMaster && !agencyCode) return res.status(400).json({ success: false, message: "No agency" });
       const from = String(req.query.from || "");
       const to = String(req.query.to || "");
       const spanDays = (Date.parse(to) - Date.parse(from)) / 86400000;
@@ -2197,17 +2210,21 @@ Return ONLY valid JSON, no markdown, no explanation.`
       const isTelecaller = req.user!.role === "TELE_CALLER";
       // Admin sees all leads, a Team Leader their team's, a Tele Caller only those assigned to them
       const leadScope = isAdmin ? {} : isTelecaller ? { assignedTo: req.user!.id } : { teamLeaderId: req.user!.id };
-      const agency = await storage.getAgencyByCode(agencyCode);
+      const agency = agencyCode ? await storage.getAgencyByCode(agencyCode) : undefined;
+      const showRc = isMaster || (!!agency && agency.plan !== "BASIC");
+      // Master Admin sees all agencies, but not their leads (no follow-ups or lead phone numbers)
+      const allAgencies = isMaster ? await storage.getAllAgencies() : [];
+      const agencyNames = new Map(allAgencies.map((a) => [a.agencyCode, a.name]));
       const [events, followUps, rcList, rcLeads] = await Promise.all([
-        storage.getCalendarEvents(agencyCode, from, to),
-        storage.getFollowUpsBetween(
+        storage.getCalendarEvents(agencyCode ?? null, from, to),
+        !agencyCode ? Promise.resolve([]) : storage.getFollowUpsBetween(
           agencyCode,
           new Date(`${from}T00:00:00+05:30`),
           new Date(Date.parse(`${to}T00:00:00+05:30`) + 86400000),
           leadScope,
         ),
-        agency && agency.plan !== "BASIC" ? storage.getLatestRcRecords(agencyCode) : Promise.resolve([]),
-        agency && agency.plan !== "BASIC" ? storage.getRcLeads(agencyCode, isTelecaller ? leadScope : {}) : Promise.resolve([]),
+        showRc ? storage.getLatestRcRecords(agencyCode ?? null) : Promise.resolve([]),
+        agencyCode && showRc ? storage.getRcLeads(agencyCode, isTelecaller ? leadScope : {}) : Promise.resolve([]),
       ]);
 
       // RC records often have no mobile number, so fall back to the lead made from that vehicle
@@ -2220,7 +2237,16 @@ Return ONLY valid JSON, no markdown, no explanation.`
       const items: any[] = events.map((e) => ({
         id: e.id, kind: "EVENT", date: e.eventDate, time: e.eventTime, title: e.title,
         location: e.location, notes: e.notes, canEdit: isAdmin || e.createdBy === req.user!.id,
+        agencyName: agencyNames.get(e.agencyCode),
       }));
+      for (const a of allAgencies) {
+        const date = a.subscriptionExpiry ? toIstDate(a.subscriptionExpiry) : null;
+        if (!date || date < from || date > to) continue;
+        items.push({
+          id: `subscription-${a.id}`, kind: "SUBSCRIPTION", date, time: null,
+          title: `Subscription ends: ${a.name}`, location: null, notes: `Plan: ${a.plan}, status: ${a.subscriptionStatus}`, agencyName: a.name,
+        });
+      }
       for (const l of followUps) {
         items.push({
           id: `lead-${l.id}`, kind: "FOLLOW_UP", date: toIstDate(l.followUpDate!), time: null,
@@ -2240,7 +2266,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
           id: `rc-${rc.id}`, kind: "INSURANCE", date: expiry, time: null,
           title: `Insurance expires: ${rc.rcNumber}`, location: null, notes: null,
           vehicle, owner: data?.owner_details?.name || null, phone: rcPhone || leadPhone, phoneFromLead: !!leadPhone,
-          insurer: data?.insurance_details?.insurance_company || null,
+          insurer: data?.insurance_details?.insurance_company || null, agencyName: agencyNames.get(rc.agencyCode),
         });
       }
       for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) {
@@ -2249,7 +2275,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
         if (name) items.push({ id: `holiday-${date}`, kind: "HOLIDAY", date, time: null, title: name });
       }
 
-      const order: Record<string, number> = { HOLIDAY: 0, EVENT: 1, INSURANCE: 2, FOLLOW_UP: 3 };
+      const order: Record<string, number> = { HOLIDAY: 0, SUBSCRIPTION: 0.5, EVENT: 1, INSURANCE: 2, FOLLOW_UP: 3 };
       items.sort((a, b) =>
         a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] ||
         (a.time || "").localeCompare(b.time || "") || a.title.localeCompare(b.title));
@@ -2268,13 +2294,14 @@ Return ONLY valid JSON, no markdown, no explanation.`
     notes: d.notes ? sanitizeString(d.notes) : null,
   });
 
-  app.post("/api/calendar/events", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
+  app.post("/api/calendar/events", authMiddleware, roleMiddleware("MASTER_ADMIN", "AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
-      if (!req.user!.agencyCode) return res.status(400).json({ success: false, message: "No agency" });
+      const eventAgency = calendarCode(req.user!);
+      if (!eventAgency) return res.status(400).json({ success: false, message: "No agency" });
       const parsed = validate(calendarEventSchema, req.body);
       if ("error" in parsed) return res.status(400).json({ success: false, message: parsed.error });
       const event = await storage.createCalendarEvent({
-        ...toCalendarRow(parsed.data), agencyCode: req.user!.agencyCode, createdBy: req.user!.id,
+        ...toCalendarRow(parsed.data), agencyCode: eventAgency, createdBy: req.user!.id,
       });
       res.json({ success: true, data: event });
     } catch (error: any) {
@@ -2286,7 +2313,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
   // Agency Admin can change any event of the agency; a Team Leader or Tele Caller only their own
   const findEditableEvent = async (req: AuthRequest, res: Response) => {
     const event = await storage.getCalendarEvent(req.params.id as string);
-    if (!event || event.agencyCode !== req.user!.agencyCode) {
+    if (!event || event.agencyCode !== calendarCode(req.user!)) {
       res.status(404).json({ success: false, message: "Event not found" });
       return null;
     }
@@ -2297,7 +2324,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
     return event;
   };
 
-  app.patch("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
+  app.patch("/api/calendar/events/:id", authMiddleware, roleMiddleware("MASTER_ADMIN", "AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
       const event = await findEditableEvent(req, res);
       if (!event) return;
@@ -2310,7 +2337,7 @@ Return ONLY valid JSON, no markdown, no explanation.`
     }
   });
 
-  app.delete("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
+  app.delete("/api/calendar/events/:id", authMiddleware, roleMiddleware("MASTER_ADMIN", "AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"), async (req: AuthRequest, res: Response) => {
     try {
       const event = await findEditableEvent(req, res);
       if (!event) return;

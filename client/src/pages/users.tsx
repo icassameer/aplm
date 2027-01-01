@@ -306,7 +306,7 @@ export default function UsersPage() {
                   {user?.role === "MASTER_ADMIN" && u.role !== "MASTER_ADMIN" && (
                     <Button
                       variant="destructive" size="sm"
-                      onClick={() => { if (confirm(`Delete user "${u.fullName}"? This will also remove their assigned leads and data.`)) deleteUserMutation.mutate(u.id); }}
+                      onClick={() => { if (confirm(`Delete user "${u.fullName}"? This also removes their activity logs and AI proceedings. A user who still has leads cannot be deleted.`)) deleteUserMutation.mutate(u.id); }}
                       data-testid={`button-delete-user-${u.id}`}
                     >
                       <Trash2 className="w-3 h-3 mr-1" />
