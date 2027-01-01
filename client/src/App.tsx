@@ -28,6 +28,7 @@ import AttendancePage from "@/pages/attendance";
 import CommissionPage from "@/pages/commission";
 import UpgradeRequestsPage from "@/pages/upgrade-requests";
 import RCLookupPage from "@/pages/rc-lookup";
+import CalendarPage from "@/pages/calendar";
 import PaymentPage from "@/pages/payment";
 import PaymentHistoryPage from "@/pages/payment-history";
 import AIToolsPage from "@/pages/ai-tools";
@@ -208,7 +209,10 @@ function AuthenticatedLayout() {
                 <ProtectedRoute component={ChangePasswordPage} />
               </Route>
               <Route path="/rc-lookup">
-                <ProtectedRoute component={RCLookupPage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER", "MASTER_ADMIN"]} />
+                <ProtectedRoute component={user.role === "MASTER_ADMIN" ? RCLookupPage : CalendarPage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER", "MASTER_ADMIN"]} />
+              </Route>
+              <Route path="/calendar">
+                <ProtectedRoute component={CalendarPage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER"]} />
               </Route>
               <Route path="/attendance">
                 <ProtectedRoute component={AttendancePage} allowedRoles={["AGENCY_ADMIN", "TEAM_LEADER", "TELE_CALLER"]} />

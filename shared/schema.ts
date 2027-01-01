@@ -329,3 +329,21 @@ export const rcLookups = pgTable("rc_lookups", {
 
 export type RcLookup = typeof rcLookups.$inferSelect;
 export type InsertRcLookup = typeof rcLookups.$inferInsert;
+
+export const calendarEvents = pgTable("calendar_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agencyCode: text("agency_code").notNull(),
+  title: text("title").notNull(),
+  eventDate: text("event_date").notNull(), // YYYY-MM-DD format
+  eventTime: text("event_time"),           // HH:MM (24h), null = all day
+  location: text("location"),
+  notes: text("notes"),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("calendar_events_agency_date_idx").on(table.agencyCode, table.eventDate),
+]);
+
+export type CalendarEvent = typeof calendarEvents.$inferSelect;
+export type InsertCalendarEvent = typeof calendarEvents.$inferInsert;

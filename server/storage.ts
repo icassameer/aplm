@@ -2,7 +2,7 @@ import { eq, and, or, desc, asc, count, sql, ilike, isNull, isNotNull, lt, gt, g
 import { db } from "./db";
 import {
   agencies, users, leads, auditLogs, meetings, services, upgradeRequests, rcRecords, processingJobs, payments,
-  attendance, commissions,
+  attendance, commissions, calendarEvents,
   type Agency, type InsertAgency,
   type User, type InsertUser,
   type Lead, type InsertLead,
@@ -14,6 +14,7 @@ import {
   type Payment, type InsertPayment,
   type Attendance, type InsertAttendance,
   type Commission, type InsertCommission,
+  type CalendarEvent, type InsertCalendarEvent,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -98,6 +99,15 @@ export interface IStorage {
   deleteJob(id: string): Promise<void>;
 
   getNotifications(userId: string, role: string, agencyCode: string | null): Promise<any[]>;
+
+  getCalendarEvents(agencyCode: string, from: string, to: string): Promise<CalendarEvent[]>;
+  getCalendarEvent(id: string): Promise<CalendarEvent | undefined>;
+  createCalendarEvent(event: InsertCalendarEvent): Promise<CalendarEvent>;
+  updateCalendarEvent(id: string, data: Partial<InsertCalendarEvent>): Promise<CalendarEvent | undefined>;
+  deleteCalendarEvent(id: string): Promise<void>;
+  getFollowUpsBetween(agencyCode: string, from: Date, to: Date, teamLeaderId?: string): Promise<Lead[]>;
+  getLatestRcRecords(agencyCode: string): Promise<RcRecord[]>;
+  getRcLeads(agencyCode: string, teamLeaderId?: string): Promise<{ phone: string; remarks: string | null }[]>;
   // v9.4 — Attendance
   punchIn(data: InsertAttendance): Promise<Attendance>;
   getTodayAttendance(userId: string, date: string): Promise<Attendance | undefined>;
@@ -814,6 +824,56 @@ export class DatabaseStorage implements IStorage {
     const [service] = await db.select().from(services)
       .where(and(eq(services.agencyCode, agencyCode), eq(services.name, name)));
     return service;
+  }
+
+  // ── Calendar ────────────────────────────────────────────────────────────
+  async getCalendarEvents(agencyCode: string, from: string, to: string): Promise<CalendarEvent[]> {
+    return db.select().from(calendarEvents).where(
+      and(eq(calendarEvents.agencyCode, agencyCode), sql`${calendarEvents.eventDate} BETWEEN ${from} AND ${to}`)
+    );
+  }
+
+  async getCalendarEvent(id: string): Promise<CalendarEvent | undefined> {
+    const [event] = await db.select().from(calendarEvents).where(eq(calendarEvents.id, id));
+    return event;
+  }
+
+  async createCalendarEvent(event: InsertCalendarEvent): Promise<CalendarEvent> {
+    const [created] = await db.insert(calendarEvents).values(event).returning();
+    return created;
+  }
+
+  async updateCalendarEvent(id: string, data: Partial<InsertCalendarEvent>): Promise<CalendarEvent | undefined> {
+    const [updated] = await db.update(calendarEvents).set({ ...data, updatedAt: new Date() }).where(eq(calendarEvents.id, id)).returning();
+    return updated;
+  }
+
+  async deleteCalendarEvent(id: string): Promise<void> {
+    await db.delete(calendarEvents).where(eq(calendarEvents.id, id));
+  }
+
+  async getFollowUpsBetween(agencyCode: string, from: Date, to: Date, teamLeaderId?: string): Promise<Lead[]> {
+    const conditions = [
+      eq(leads.agencyCode, agencyCode), eq(leads.status, "FOLLOW_UP"),
+      gte(leads.followUpDate, from), lt(leads.followUpDate, to),
+    ];
+    if (teamLeaderId) conditions.push(eq(leads.teamLeaderId, teamLeaderId));
+    return db.select().from(leads).where(and(...conditions)).orderBy(asc(leads.followUpDate));
+  }
+
+  // Leads that carry "RC: <number>" in remarks (written by "Add as Lead" on RC Lookup), newest first
+  async getRcLeads(agencyCode: string, teamLeaderId?: string): Promise<{ phone: string; remarks: string | null }[]> {
+    const conditions = [eq(leads.agencyCode, agencyCode), ilike(leads.remarks, "%RC:%")];
+    if (teamLeaderId) conditions.push(eq(leads.teamLeaderId, teamLeaderId));
+    return db.select({ phone: leads.phone, remarks: leads.remarks }).from(leads)
+      .where(and(...conditions)).orderBy(desc(leads.createdAt));
+  }
+
+  // Newest saved record per vehicle, so a re-checked RC shows only its current expiry
+  async getLatestRcRecords(agencyCode: string): Promise<RcRecord[]> {
+    return db.selectDistinctOn([rcRecords.rcNumber]).from(rcRecords)
+      .where(eq(rcRecords.agencyCode, agencyCode))
+      .orderBy(rcRecords.rcNumber, desc(rcRecords.createdAt));
   }
 }
 

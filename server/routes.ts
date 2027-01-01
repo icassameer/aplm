@@ -133,6 +133,43 @@ function checkPlan(...allowedPlans: string[]) {
   };
 }
 
+// ─── Calendar helpers ──────────────────────────────────────────────────────────
+const isRealDate = (s: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
+const calendarEventSchema = z.object({
+  title: z.string().trim().min(1, "Subject is required").max(150, "Subject is too long"),
+  eventDate: z.string().refine(isRealDate, "Valid date is required"),
+  eventTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid time").nullish().or(z.literal("")),
+  location: z.string().trim().max(200, "Place is too long").nullish(),
+  notes: z.string().trim().max(1000, "Notes are too long").nullish(),
+});
+
+// Fixed-date holidays only; festivals that move each year are added as events
+const FIXED_HOLIDAYS: Record<string, string> = {
+  "01-01": "New Year's Day",
+  "01-26": "Republic Day",
+  "04-14": "Dr. Ambedkar Jayanti",
+  "05-01": "Maharashtra Day",
+  "08-15": "Independence Day",
+  "10-02": "Gandhi Jayanti",
+  "12-25": "Christmas",
+};
+
+const toIstDate = (d: Date) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+
+// RC API dates come as YYYY-MM-DD, sometimes DD-MM-YYYY or DD/MM/YYYY
+function parseRcDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  const dmy = v.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  const iso = dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : v.slice(0, 10);
+  return isRealDate(iso) ? iso : null;
+}
+
 function generateAgencyCode(): string {
   return "ICA-" + Math.random().toString(36).substring(2, 8).toUpperCase();
 }
@@ -2127,6 +2164,143 @@ Return ONLY valid JSON, no markdown, no explanation.`
         },
       });
     } catch (error: any) {
+      res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  });
+
+  // ── Calendar Routes ─────────────────────────────────────────────────────
+  // GET /api/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD — events, follow-ups, RC insurance expiries, holidays
+  app.get("/api/calendar", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+    try {
+      const agencyCode = req.user!.agencyCode;
+      if (!agencyCode) return res.status(400).json({ success: false, message: "No agency" });
+      const from = String(req.query.from || "");
+      const to = String(req.query.to || "");
+      const spanDays = (Date.parse(to) - Date.parse(from)) / 86400000;
+      if (!isRealDate(from) || !isRealDate(to) || spanDays < 0 || spanDays > 62) {
+        return res.status(400).json({ success: false, message: "Invalid date range" });
+      }
+
+      const isAdmin = req.user!.role === "AGENCY_ADMIN";
+      const agency = await storage.getAgencyByCode(agencyCode);
+      const [events, followUps, rcList, rcLeads] = await Promise.all([
+        storage.getCalendarEvents(agencyCode, from, to),
+        storage.getFollowUpsBetween(
+          agencyCode,
+          new Date(`${from}T00:00:00+05:30`),
+          new Date(Date.parse(`${to}T00:00:00+05:30`) + 86400000),
+          isAdmin ? undefined : req.user!.id,
+        ),
+        agency && agency.plan !== "BASIC" ? storage.getLatestRcRecords(agencyCode) : Promise.resolve([]),
+        agency && agency.plan !== "BASIC" ? storage.getRcLeads(agencyCode, isAdmin ? undefined : req.user!.id) : Promise.resolve([]),
+      ]);
+
+      // RC records often have no mobile number, so fall back to the lead made from that vehicle
+      const leadPhones = new Map<string, string>();
+      for (const l of rcLeads) {
+        const rcNumber = l.remarks?.match(/\bRC:\s*([A-Z0-9]+)/i)?.[1].toUpperCase();
+        if (rcNumber && !leadPhones.has(rcNumber)) leadPhones.set(rcNumber, l.phone);
+      }
+
+      const items: any[] = events.map((e) => ({
+        id: e.id, kind: "EVENT", date: e.eventDate, time: e.eventTime, title: e.title,
+        location: e.location, notes: e.notes, canEdit: isAdmin || e.createdBy === req.user!.id,
+      }));
+      for (const l of followUps) {
+        items.push({
+          id: `lead-${l.id}`, kind: "FOLLOW_UP", date: toIstDate(l.followUpDate!), time: null,
+          title: `Follow-up: ${l.name}`, location: null, notes: l.remarks, phone: l.phone, service: l.service,
+        });
+      }
+      for (const rc of rcList) {
+        const data = rc.rcData as any;
+        const expiry = parseRcDate(data?.insurance_details?.insurance_valid_upto);
+        if (!expiry || expiry < from || expiry > to) continue;
+        const rcPhone = data?.owner_details?.mobile || null;
+        const leadPhone = rcPhone ? null : leadPhones.get(rc.rcNumber.toUpperCase()) || null;
+        const vehicle = [data?.vehicle_details?.maker, data?.vehicle_details?.model].filter(Boolean).join(" ");
+        items.push({
+          id: `rc-${rc.id}`, kind: "INSURANCE", date: expiry, time: null,
+          title: `Insurance expires: ${rc.rcNumber}`, location: null, notes: null,
+          vehicle, owner: data?.owner_details?.name || null, phone: rcPhone || leadPhone, phoneFromLead: !!leadPhone,
+          insurer: data?.insurance_details?.insurance_company || null,
+        });
+      }
+      for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) {
+        const date = new Date(t).toISOString().slice(0, 10);
+        const name = FIXED_HOLIDAYS[date.slice(5)];
+        if (name) items.push({ id: `holiday-${date}`, kind: "HOLIDAY", date, time: null, title: name });
+      }
+
+      const order: Record<string, number> = { HOLIDAY: 0, EVENT: 1, INSURANCE: 2, FOLLOW_UP: 3 };
+      items.sort((a, b) =>
+        a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] ||
+        (a.time || "").localeCompare(b.time || "") || a.title.localeCompare(b.title));
+      res.json({ success: true, data: items });
+    } catch (error: any) {
+      console.error("[calendar]", error);
+      res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  });
+
+  const toCalendarRow = (d: z.infer<typeof calendarEventSchema>) => ({
+    title: sanitizeString(d.title),
+    eventDate: d.eventDate,
+    eventTime: d.eventTime || null,
+    location: d.location ? sanitizeString(d.location) : null,
+    notes: d.notes ? sanitizeString(d.notes) : null,
+  });
+
+  app.post("/api/calendar/events", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+    try {
+      if (!req.user!.agencyCode) return res.status(400).json({ success: false, message: "No agency" });
+      const parsed = validate(calendarEventSchema, req.body);
+      if ("error" in parsed) return res.status(400).json({ success: false, message: parsed.error });
+      const event = await storage.createCalendarEvent({
+        ...toCalendarRow(parsed.data), agencyCode: req.user!.agencyCode, createdBy: req.user!.id,
+      });
+      res.json({ success: true, data: event });
+    } catch (error: any) {
+      console.error("[calendar]", error);
+      res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  });
+
+  // Agency Admin can change any event of the agency; a Team Leader only their own
+  const findEditableEvent = async (req: AuthRequest, res: Response) => {
+    const event = await storage.getCalendarEvent(req.params.id as string);
+    if (!event || event.agencyCode !== req.user!.agencyCode) {
+      res.status(404).json({ success: false, message: "Event not found" });
+      return null;
+    }
+    if (req.user!.role !== "AGENCY_ADMIN" && event.createdBy !== req.user!.id) {
+      res.status(403).json({ success: false, message: "You can only change events you added" });
+      return null;
+    }
+    return event;
+  };
+
+  app.patch("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+    try {
+      const event = await findEditableEvent(req, res);
+      if (!event) return;
+      const parsed = validate(calendarEventSchema, req.body);
+      if ("error" in parsed) return res.status(400).json({ success: false, message: parsed.error });
+      res.json({ success: true, data: await storage.updateCalendarEvent(event.id, toCalendarRow(parsed.data)) });
+    } catch (error: any) {
+      console.error("[calendar]", error);
+      res.status(500).json({ success: false, message: "Internal server error" });
+    }
+  });
+
+  app.delete("/api/calendar/events/:id", authMiddleware, roleMiddleware("AGENCY_ADMIN", "TEAM_LEADER"), async (req: AuthRequest, res: Response) => {
+    try {
+      const event = await findEditableEvent(req, res);
+      if (!event) return;
+      await storage.deleteCalendarEvent(event.id);
+      res.json({ success: true, data: { id: event.id } });
+    } catch (error: any) {
+      console.error("[calendar]", error);
       res.status(500).json({ success: false, message: "Internal server error" });
     }
   });

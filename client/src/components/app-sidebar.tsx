@@ -15,7 +15,7 @@ import {
 import {
   LayoutDashboard, Users, Building2, Phone, ClipboardCheck, IndianRupee,
   BarChart3, FileText, Brain, LogOut, ChevronDown,
-  KeyRound, UserCheck, Download, Briefcase, ArrowUpCircle, Car, Receipt,
+  KeyRound, UserCheck, Download, Briefcase, ArrowUpCircle, Car, Receipt, CalendarDays,
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +69,7 @@ export function AppSidebar() {
             <SidebarMenu>
               {navItems.map((item) => (
                 <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton asChild data-active={location === item.url}>
+                  <SidebarMenuButton asChild data-active={location === item.url || (item.url === "/calendar" && location === "/rc-lookup")}>
                     <Link href={item.url} data-testid={`link-nav-${item.title.toLowerCase().replace(/\s/g, "-")}`}>
                       <item.icon className="w-4 h-4" />
                       <span>{item.title}</span>
@@ -149,7 +149,7 @@ function getNavItems(role: string) {
     items.push({ title: "Plan & Upgrade", url: "/upgrade-requests", icon: ArrowUpCircle });
     items.push({ title: "Reports", url: "/reports", icon: Download });
     items.push({ title: "Audit Logs", url: "/audit-logs", icon: FileText });
-    items.push({ title: "RC Lookup", url: "/rc-lookup", icon: Car });
+    items.push({ title: "Calendar", url: "/calendar", icon: CalendarDays });
     items.push({ title: "AI Tools", url: "/ai-tools", icon: Brain });
     items.push({ title: "Business Profile", url: "/agency-profile", icon: Building2 });
     items.push({ title: "Attendance", url: "/attendance", icon: ClipboardCheck });
@@ -162,7 +162,7 @@ function getNavItems(role: string) {
     items.push({ title: "Performance", url: "/performance", icon: BarChart3 });
     items.push({ title: "AI Proceeding", url: "/meetings", icon: Brain });
     items.push({ title: "Audit Logs", url: "/audit-logs", icon: FileText });
-    items.push({ title: "RC Lookup", url: "/rc-lookup", icon: Car });
+    items.push({ title: "Calendar", url: "/calendar", icon: CalendarDays });
     items.push({ title: "AI Tools", url: "/ai-tools", icon: Brain });
     items.push({ title: "Attendance", url: "/attendance", icon: ClipboardCheck });
     items.push({ title: "Commission", url: "/commission", icon: IndianRupee });
