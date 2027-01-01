@@ -83,6 +83,7 @@ export default function LeadsPage() {
   useEffect(() => { if (searchInputRef.current && document.activeElement !== searchInputRef.current && searchTerm.length > 0) { searchInputRef.current.focus(); } }, [searchTerm]);
 
   const isAgencyAdmin = user?.role === "AGENCY_ADMIN";
+  const statusLocked = selectedLead?.status === "CONVERTED" && !isAgencyAdmin && user?.role !== "MASTER_ADMIN";
 
   const { data: leadsData, isLoading } = useQuery({
     queryKey: ["/api/leads", page, statusFilter, assignmentFilter, telecallerFilter, searchDebounced],
@@ -772,7 +773,7 @@ export default function LeadsPage() {
             )}
             <div className="space-y-2">
               <Label>Status</Label>
-              <Select value={editForm.status} onValueChange={(v) => setEditForm({ ...editForm, status: v })}>
+              <Select value={editForm.status} onValueChange={(v) => setEditForm({ ...editForm, status: v })} disabled={statusLocked}>
                 <SelectTrigger data-testid="select-lead-status"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {user?.role === "TELE_CALLER" ? (
@@ -794,6 +795,7 @@ export default function LeadsPage() {
                   )}
                 </SelectContent>
               </Select>
+              {statusLocked && <p className="text-xs text-muted-foreground">This lead is converted. Only the Agency Admin can change its status.</p>}
             </div>
             {services.length > 0 && (
               <div className="space-y-2">

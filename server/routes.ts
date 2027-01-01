@@ -645,6 +645,11 @@ export async function registerRoutes(
       if (req.user!.role === "TELE_CALLER" && lead.assignedTo !== req.user!.id) {
         return res.status(403).json({ success: false, message: "Not assigned to you" });
       }
+      // Once converted, only the Agency Admin can change the status (the 10-month renewal cron is separate)
+      if (lead.status === "CONVERTED" && req.body.status !== undefined && req.body.status !== "CONVERTED"
+        && !["AGENCY_ADMIN", "MASTER_ADMIN"].includes(req.user!.role)) {
+        return res.status(403).json({ success: false, message: "This lead is converted. Only the Agency Admin can change its status." });
+      }
       // Tele callers cannot change lead name or phone number
       if (req.user!.role === "TELE_CALLER") {
         delete req.body.name;
