@@ -13,15 +13,15 @@
 | Item | Detail |
 |------|--------|
 | **CRM URL** | https://crm.aplmsales.com ✅ LIVE |
-| **Marketing Site** | https://aplmsales.com *(pending — website not built yet)* |
-| **GitHub** | https://github.com/icassameer/aplm (private) |
+| **Marketing Site** | https://aplmsales.com ✅ LIVE |
+| **GitHub** | https://github.com/icassameer/aplm |
 | **Branch** | `master` |
 | **Domain** | aplmsales.com (GoDaddy) |
 | **Server IP** | 203.174.22.119 (shared VPS with ICA CRM) |
 | **Server Name** | crmicawebin (HostBet) |
-| **SSH** | `ssh root@203.174.22.119` (port 22) |
+| **SSH** | `ssh -p 2222 root@203.174.22.119` |
 | **Working Dir** | /var/www/aplm-crm |
-| **Website Dir** | /var/www/aplm-web *(empty — pending website build)* |
+| **Website Dir** | /var/www/aplm-web |
 | **OS** | Ubuntu 24.04 LTS |
 | **VPS Plan** | Micro — 2 vCPU, 4GB RAM, 40GB NVMe |
 
@@ -34,28 +34,26 @@
 | **Engine** | PostgreSQL 16 |
 | **Database** | aplm_crm *(separate from ica_crm)* |
 | **User** | postgres |
-| **URL** | postgresql://postgres:Admin@1234@localhost:5432/aplm_crm |
+| **Password / URL** | In `DATABASE_URL` in the server `.env` only |
 | **ORM** | Drizzle ORM |
 
 ---
 
 ## ⚙️ Server .env
 
-```
-PORT=5001
-DATABASE_URL=postgresql://postgres:Admin@1234@localhost:5432/aplm_crm
-NODE_ENV=production
-SESSION_SECRET=AplmCrm@SecretKey2024@APLM@Sales@Marketing@SECURE@321@aplmsales
-ALLOWED_ORIGINS=https://crm.aplmsales.com,https://aplmsales.com,https://www.aplmsales.com
-FROM_EMAIL=support@aplmsales.com
-FROM_NAME=APLM Team
-ANTHROPIC_API_KEY=<same as ICA>
-RESEND_API_KEY=<same as ICA>
-OPENAI_API_KEY=<same as ICA>
-RAZORPAY_KEY_ID=<managed by Sameer/ICA>
-RAZORPAY_KEY_SECRET=<managed by Sameer/ICA>
-ADDON_WEBHOOK_SECRET=<same as ICA>
-```
+Values live only in `/var/www/aplm-crm/.env` on the server. Never commit them.
+
+| Variable | Used for |
+|----------|----------|
+| `PORT` | 5001 |
+| `SESSION_SECRET` | Signing logins |
+| `DATABASE_URL` | PostgreSQL connection |
+| `CROSS_DB_URL` | Shared RC cache with ICA |
+| `NODE_ENV`, `ALLOWED_ORIGINS` | App mode and allowed sites |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `SARVAM_API_KEY` | AI features |
+| `RESEND_API_KEY`, `FROM_EMAIL`, `FROM_NAME` | Email |
+| `RC_API_KEY`, `RC_API_URL` | RC Lookup (Surepass) |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `ADDON_WEBHOOK_SECRET` | Payments (managed by Sameer/ICA) |
 
 ---
 
@@ -69,7 +67,7 @@ ADDON_WEBHOOK_SECRET=<same as ICA>
 | AI Suite | Anthropic Claude — Haiku + Sonnet |
 | Email | Resend API — FROM: support@aplmsales.com |
 | Payments | Razorpay (managed by Sameer/ICA) |
-| Process Manager | PM2 fork mode — port 5001 (id: 8) |
+| Process Manager | PM2 fork mode — port 5001 |
 | Web Server | Nginx + SSL (Let's Encrypt) |
 | Hosting | HostBet VPS 203.174.22.119 — shared with ICA CRM |
 
@@ -79,11 +77,41 @@ ADDON_WEBHOOK_SECRET=<same as ICA>
 
 | Role | Access |
 |------|--------|
-| AGENCY_ADMIN | Top-level — full agency control, leads, users, AI tools, reports, RC lookup |
-| TEAM_LEADER | Add leads, bulk upload, assign to telecallers, view team performance |
-| TELE_CALLER | Own assigned leads — update status, remarks, WhatsApp, inline AI |
+| AGENCY_ADMIN | Top-level — full agency control, leads, users, AI tools, reports, RC lookup, Calendar (everything). Only role that can change the status of a converted lead or delete it |
+| TEAM_LEADER | Add leads, bulk upload, assign to telecallers, view team performance, edit lead name/phone. In Calendar and RC Lookup: all vehicles |
+| TELE_CALLER | Own assigned leads — update status, remarks, WhatsApp, inline AI, Calendar (own leads only) |
 
 > ⚠️ No MASTER_ADMIN in APLM CRM. Sameer manages subscription via ICA backend.
+
+---
+
+## 📅 Calendar
+
+Month view plus a list. RC Lookup is a tab inside it for Agency Admin and Team Leader.
+
+| Shown | Agency Admin | Team Leader | Telecaller |
+|-------|:-:|:-:|:-:|
+| Events and holidays | All | All | All |
+| Lead follow-ups | All | Own team | Own leads |
+| Insurance expiries with contact number | All | All | Vehicles of own leads |
+| Edit or delete events | Any | Own | Own |
+
+- The contact number comes from the lead whose remarks contain `RC: <number>`, which "Add as Lead" writes. Do not remove that text. Without a matching lead it says "Not available".
+
+---
+
+## 🔒 Converted Leads
+
+- Once CONVERTED, only the Agency Admin can change the status or delete the lead. Others can still edit remarks and Team Leaders can reassign it.
+- Changing the status away from CONVERTED deletes that lead's commission record.
+- After 10 months a converted lead moves to RENEWAL automatically and is unlocked.
+
+---
+
+## 🚗 RC Lookup Limits
+
+ENTERPRISE: 1,200 per year. PRO: 600 per year. (ICA uses monthly limits, so never copy ICA's `server/routes.ts` here.)
+The same RC number is free for 7 days (cache shared with ICA).
 
 ---
 
@@ -110,27 +138,26 @@ pm2 status
 pm2 logs aplm-crm --lines 50
 
 # Deploy updates
-cd /var/www/aplm-crm && git pull origin master && npm run build && pm2 restart aplm-crm
+cd /var/www/aplm-crm && git pull --ff-only origin master
+cp -a dist /var/backups/aplm-crm-dist-$(date +%F-%H%M)   # keep the old build
+npm run build && pm2 restart aplm-crm && pm2 logs aplm-crm --lines 20 --nostream
 
 # If .env changed
 pm2 restart aplm-crm --update-env
 
-# All apps on server
-# id 4 — inventopro-api
-# id 5 — ica-crm       (port 5000)
-# id 8 — aplm-crm      (port 5001)
+# ICA CRM runs as ica-crm on port 5000
 ```
 
 ---
 
 ## 🌐 Nginx Config
 
-**File:** `/etc/nginx/sites-available/aplm-crm`
+**File:** `/etc/nginx/sites-available/aplm-crm` (the live file also has SSL and rate limits; the website has its own file, `aplm-web`)
 
 ```nginx
 server {
     listen 80;
-    server_name aplmsales.com www.aplmsales.com crm.aplmsales.com;
+    server_name crm.aplmsales.com;
     location / {
         proxy_pass http://localhost:5001;
         proxy_http_version 1.1;
@@ -189,12 +216,9 @@ Step 7 — TELE_CALLERs call leads → use AI tools
 
 | Task | Priority |
 |------|----------|
-| Build aplmsales.com marketing website | 🔴 High |
 | Verify aplmsales.com domain in Resend dashboard | 🟡 Medium |
 | Setup support@aplmsales.com email (ImprovMX) | 🟡 Medium |
 | Hide MASTER_ADMIN UI (WHITELABEL_MODE) | 🟡 Medium |
-| Onboard APLM Agency Admin | 🟡 Medium |
-| Create APLM agency + admin account in CRM | 🟡 Medium |
 
 ---
 
@@ -206,6 +230,8 @@ Step 7 — TELE_CALLERs call leads → use AI tools
 | Backend routes | server/routes.ts |
 | Email functions | server/email.ts |
 | DB schema | shared/schema.ts |
+| Calendar | client/src/pages/calendar.tsx |
+| Database scripts | script/sql/ |
 | Login page | client/src/pages/login.tsx |
 | Sidebar | client/src/components/app-sidebar.tsx |
 | Nginx config | /etc/nginx/sites-available/aplm-crm |
@@ -225,6 +251,8 @@ Step 7 — TELE_CALLERs call leads → use AI tools
 | Emails not sending | Check RESEND_API_KEY + verify aplmsales.com in Resend |
 | DB error | `psql -U postgres -h localhost -d aplm_crm` |
 | SSL expired | `certbot renew && systemctl reload nginx` |
+| Calendar says "Contact: Not available" | No lead has `RC: <number>` in its remarks. Agency Admin: RC Lookup, then Add as Lead |
+| Status box is greyed out | The lead is converted. Only the Agency Admin can change it |
 | Browser showing old UI | Hard refresh — Ctrl+Shift+R |
 | Does this affect ICA CRM? | No — isolated on port 5000 with ica_crm DB |
 
@@ -234,8 +262,10 @@ Step 7 — TELE_CALLERs call leads → use AI tools
 
 | Version | Date | Changes |
 |---------|------|---------|
+| v9.9.0 | Jan 1, 2027 | Calendar for all roles, contact numbers from leads, converted-lead lock. Plan page and email show the real RC limits. |
+| v9.8.x | Apr–Oct 2026 | Synced with ICA: attendance, commissions, RC Lookup, RENEWAL status, AI Proceeding fixes. RC limit set to 1,200/year. |
 | v0.1 | Mar 28, 2026 | Project scoped. Domain purchased. Full infra setup. crm.aplmsales.com LIVE. APLM branding applied (logo, login, sidebar). GitHub repo created. README + SOP updated. |
 
 ---
 
-*Last updated: March 28, 2026 | v0.1 | Sameer | ICA — Innovation, Consulting & Automation*
+*Last updated: January 1, 2027 | v9.9.0 | Sameer | ICA — Innovation, Consulting & Automation*
